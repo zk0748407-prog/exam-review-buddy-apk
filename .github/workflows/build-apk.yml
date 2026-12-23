@@ -10,6 +10,8 @@ jobs:
   build-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
 
     steps:
       - name: Setup Node.js 20
@@ -177,3 +179,11 @@ jobs:
           name: exam-review-buddy-offline-apk
           path: exam-review-buddy-offline-v8.1.apk
           retention-days: 30
+
+      - name: Publish APK to GitHub Release (direct download)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v8.1
+          name: 期末复习搭子 v8.1 离线独立版
+          body: 完全离线可用 Android APK（内置 3 本互动教材与本地 KaTeX 公式引擎，不依赖 Chrome/夸克）。
+          files: exam-review-buddy-offline-v8.1.apk
