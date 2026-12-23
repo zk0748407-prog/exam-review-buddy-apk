@@ -1,0 +1,179 @@
+name: Build Offline Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download live web app & build Capacitor offline project
+        run: |
+          python -m pip install --quiet pillow
+          mkdir -p www scripts
+          python - <<'PY'
+          import os, urllib.request
+          BASE = 'https://cheery-sorbet-01bd1d.netlify.app/'
+          FILES = [
+              'index.html',
+              'manifest.json',
+              'css/theme.css',
+              'css/styles.css',
+              'js/store.js',
+              'js/scheduler.js',
+              'js/ai-helper.js',
+              'js/sound.js',
+              'js/modals.js',
+              'js/textbooks.js',
+              'js/quizbank.js',
+              'js/app.js',
+              'data/course_library.json',
+              'data/textbooks/index.json',
+              'data/textbooks/math1.json',
+              'data/textbooks/math2.json',
+              'data/textbooks/inorganic.json',
+              'assets/icon.svg',
+              'assets/icon-192.png',
+              'assets/icon-512.png',
+              'assets/theme_paper.jpg',
+              'assets/theme_ink.jpg',
+              'assets/theme_linear.jpg',
+              'assets/theme_night.jpg',
+              'assets/theme_ios.jpg',
+              'vendor/katex/katex.min.css',
+              'vendor/katex/katex.min.js',
+              'vendor/katex/auto-render.min.js',
+              'vendor/katex/fonts/KaTeX_AMS-Regular.woff2',
+              'vendor/katex/fonts/KaTeX_Caligraphic-Bold.woff2',
+              'vendor/katex/fonts/KaTeX_Caligraphic-Regular.woff2',
+              'vendor/katex/fonts/KaTeX_Fraktur-Bold.woff2',
+              'vendor/katex/fonts/KaTeX_Fraktur-Regular.woff2',
+              'vendor/katex/fonts/KaTeX_Main-Bold.woff2',
+              'vendor/katex/fonts/KaTeX_Main-BoldItalic.woff2',
+              'vendor/katex/fonts/KaTeX_Main-Italic.woff2',
+              'vendor/katex/fonts/KaTeX_Main-Regular.woff2',
+              'vendor/katex/fonts/KaTeX_Math-BoldItalic.woff2',
+              'vendor/katex/fonts/KaTeX_Math-Italic.woff2',
+              'vendor/katex/fonts/KaTeX_SansSerif-Bold.woff2',
+              'vendor/katex/fonts/KaTeX_SansSerif-Italic.woff2',
+              'vendor/katex/fonts/KaTeX_SansSerif-Regular.woff2',
+              'vendor/katex/fonts/KaTeX_Script-Regular.woff2',
+              'vendor/katex/fonts/KaTeX_Size1-Regular.woff2',
+              'vendor/katex/fonts/KaTeX_Size2-Regular.woff2',
+              'vendor/katex/fonts/KaTeX_Size3-Regular.woff2',
+              'vendor/katex/fonts/KaTeX_Size4-Regular.woff2',
+              'vendor/katex/fonts/KaTeX_Typewriter-Regular.woff2',
+          ]
+          for rel in FILES:
+              dst = os.path.join('www', rel)
+              os.makedirs(os.path.dirname(dst), exist_ok=True)
+              req = urllib.request.Request(BASE + rel, headers={'User-Agent': 'Mozilla/5.0'})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  data = r.read()
+              with open(dst, 'wb') as f:
+                  f.write(data)
+              print(f'OK {rel} ({len(data)} bytes)')
+          PY
+
+          cat > package.json <<'JSON'
+          {
+            "name": "exam-review-buddy-apk",
+            "version": "8.1.0",
+            "private": true,
+            "dependencies": {
+              "@capacitor/android": "^6.1.2",
+              "@capacitor/core": "^6.1.2"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^6.1.2"
+            }
+          }
+          JSON
+
+          cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.examreviewbuddy.app",
+            "appName": "复习搭子",
+            "webDir": "www",
+            "server": { "androidScheme": "https" },
+            "android": { "allowMixedContent": true, "captureInput": true }
+          }
+          JSON
+
+          npm install --no-audit --no-fund
+          npx cap add android
+
+          python - <<'PY'
+          import os
+          from PIL import Image
+          src = Image.open('www/assets/icon-512.png').convert('RGBA')
+          res = 'android/app/src/main/res'
+          sizes = {'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96, 'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192}
+          for folder, px in sizes.items():
+              d = os.path.join(res, folder)
+              if not os.path.isdir(d):
+                  continue
+              src.resize((px, px), Image.LANCZOS).save(os.path.join(d, 'ic_launcher.png'), 'PNG')
+              src.resize((px, px), Image.LANCZOS).save(os.path.join(d, 'ic_launcher_round.png'), 'PNG')
+              fpx = int(px * 1.45)
+              canvas = Image.new('RGBA', (fpx, fpx), (249, 115, 22, 255))
+              ipx = int(fpx * 0.68)
+              icon = src.resize((ipx, ipx), Image.LANCZOS)
+              canvas.paste(icon, ((fpx - ipx) // 2, (fpx - ipx) // 2), icon)
+              canvas.save(os.path.join(d, 'ic_launcher_foreground.png'), 'PNG')
+          bg = os.path.join(res, 'values', 'ic_launcher_background.xml')
+          os.makedirs(os.path.dirname(bg), exist_ok=True)
+          with open(bg, 'w', encoding='utf-8') as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources><color name="ic_launcher_background">#F97316</color></resources>\n')
+          manifest = 'android/app/src/main/AndroidManifest.xml'
+          with open(manifest, 'r', encoding='utf-8') as f:
+              txt = f.read()
+          if 'android.permission.INTERNET' not in txt:
+              txt = txt.replace('<application', '<uses-permission android:name="android.permission.INTERNET" />\n    <application', 1)
+          if 'android:usesCleartextTraffic=' not in txt:
+              txt = txt.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+          with open(manifest, 'w', encoding='utf-8') as f:
+              f.write(txt)
+          print('Icons and manifest patched OK')
+          PY
+
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Package APK
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk exam-review-buddy-offline-v8.1.apk
+          ls -lh exam-review-buddy-offline-v8.1.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: exam-review-buddy-offline-apk
+          path: exam-review-buddy-offline-v8.1.apk
+          retention-days: 30
